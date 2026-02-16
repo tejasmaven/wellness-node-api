@@ -103,36 +103,42 @@ exports.deleteRole = (req, res) => {
 
 // PUT /roles/:id/permissions
 exports.updateRolePermissions = (req, res) => {
-  const roleId = req.params.id;
+  const { id } = req.params;
   const { permissionIds } = req.body;
 
   if (!Array.isArray(permissionIds)) {
-    return res.status(400).json({ message: "permissionIds must be array" });
+    return res.status(400).json({
+      message: "permissionIds array required"
+    });
   }
 
+  // remove old permissions
   db.query(
     "DELETE FROM rbac_role_permissions WHERE role_id = ?",
-    [roleId],
+    [id],
     (err) => {
       if (err) return res.status(500).json({ message: "DB error" });
 
       if (!permissionIds.length) {
-        return res.json({ message: "Updated" });
+        return res.json({ message: "Permissions cleared" });
       }
 
-      const values = permissionIds.map(pid => [roleId, pid]);
+      const values = permissionIds.map(pid => [id, pid]);
 
       db.query(
         "INSERT INTO rbac_role_permissions (role_id, permission_id) VALUES ?",
         [values],
-        (err) => {
-          if (err) return res.status(500).json({ message: "DB error" });
-          res.json({ message: "Updated" });
+        (err2) => {
+          if (err2)
+            return res.status(500).json({ message: "Insert failed" });
+
+          res.json({ message: "Permissions updated" });
         }
       );
     }
   );
 };
+
 
 exports.guardSuperAdmin = (req, res, next) => {
   if (req.role?.name === "SUPER_ADMIN") {
