@@ -1,67 +1,56 @@
 const bcrypt = require("bcryptjs");
 const db = require("../config/db");
 const util = require("util");
-const e = require("express");
+
 const query = util.promisify(db.query).bind(db);
 
+/* =====================================================
+   CREATE ADMIN
+===================================================== */
 exports.createAdmin = async (req, res) => {
-  const { name, email, password, role_id } = req.body;
-
-  if (!email || !password || !role_id) {
-    return res.status(400).json({ message: "Missing required fields" });
-  }
-
   try {
+    const { name, email, password, role_id } = req.body;
+
+    if (!name || !email || !password || !role_id) {
+      return res.status(400).json({ message: "Missing fields" });
+    }
+
+    // ✅ prevent duplicate email
+    const existing = await query(
+      "SELECT id FROM admin_users WHERE email = ?",
+      [email]
+    );
+
+    if (existing.length) {
+      return res.status(409).json({
+        message: "Admin with this email already exists"
+      });
+    }
+
     const hashed = await bcrypt.hash(password, 10);
 
-    db.beginTransaction((err) => {
-      if (err) {
-        return res.status(500).json({ message: "Transaction failed" });
-      }
+    const result = await query(
+      "INSERT INTO admin_users (name,email,password) VALUES (?,?,?)",
+      [name, email, hashed]
+    );
 
-      const insertAdmin =
-        "INSERT INTO admin_users (name, email, password) VALUES (?, ?, ?)";
+    await query(
+      "INSERT INTO admin_user_roles (admin_user_id, role_id) VALUES (?,?)",
+      [result.insertId, role_id]
+    );
 
-      db.query(insertAdmin, [name, email, hashed], (err, result) => {
-        if (err) {
-          return db.rollback(() => {
-            res.status(500).json({ message: "Admin creation failed" });
-          });
-        }
+    res.json({ message: "Admin created successfully" });
 
-        const adminId = result.insertId;
-
-        const insertRole =
-          "INSERT INTO admin_user_roles (admin_user_id, role_id) VALUES (?, ?)";
-
-        db.query(insertRole, [adminId, role_id], (err2) => {
-          if (err2) {
-            return db.rollback(() => {
-              res.status(500).json({ message: "Role assignment failed" });
-            });
-          }
-
-          db.commit((err3) => {
-            if (err3) {
-              return db.rollback(() => {
-                res.status(500).json({ message: "Commit failed" });
-              });
-            }
-
-            res.json({
-              message: "Admin created successfully",
-              admin_user_id: adminId
-            });
-          });
-        });
-      });
-    });
-  } catch (e) {
-    res.status(500).json({ message: "Unexpected error" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Create admin failed" });
   }
 };
 
 
+/* =====================================================
+   LIST ADMINS
+===================================================== */
 exports.listAdmins = (req, res) => {
   const sql = `
     SELECT
@@ -88,6 +77,9 @@ exports.listAdmins = (req, res) => {
 };
 
 
+/* =====================================================
+   UPDATE ROLE
+===================================================== */
 exports.updateAdminRole = (req, res) => {
   const adminId = req.params.id;
   const { role_id } = req.body;
@@ -96,23 +88,25 @@ exports.updateAdminRole = (req, res) => {
     return res.status(400).json({ message: "role_id required" });
   }
 
-  const sql =
-    "UPDATE admin_user_roles SET role_id = ? WHERE admin_user_id = ?";
+  db.query(
+    "UPDATE admin_user_roles SET role_id=? WHERE admin_user_id=?",
+    [role_id, adminId],
+    (err, result) => {
+      if (err) return res.status(500).json({ message: "DB error" });
 
-  db.query(sql, [role_id, adminId], (err, result) => {
-    if (err) {
-      return res.status(500).json({ message: "DB error" });
+      if (!result.affectedRows) {
+        return res.status(404).json({ message: "Admin not found" });
+      }
+
+      res.json({ message: "Role updated" });
     }
-
-    if (!result.affectedRows) {
-      return res.status(404).json({ message: "Admin not found" });
-    }
-
-    res.json({ message: "Admin role updated" });
-  });
+  );
 };
 
 
+/* =====================================================
+   TOGGLE ACTIVE / SUSPENDED
+===================================================== */
 exports.toggleAdminStatus = (req, res) => {
   const adminId = req.params.id;
   const { status } = req.body;
@@ -121,22 +115,25 @@ exports.toggleAdminStatus = (req, res) => {
     return res.status(400).json({ message: "Invalid status" });
   }
 
-  const sql = "UPDATE admin_users SET status = ? WHERE id = ?";
+  db.query(
+    "UPDATE admin_users SET status=? WHERE id=?",
+    [status, adminId],
+    (err, result) => {
+      if (err) return res.status(500).json({ message: "DB error" });
 
-  db.query(sql, [status, adminId], (err, result) => {
-    if (err) {
-      return res.status(500).json({ message: "DB error" });
+      if (!result.affectedRows) {
+        return res.status(404).json({ message: "Admin not found" });
+      }
+
+      res.json({ message: "Status updated" });
     }
-
-    if (!result.affectedRows) {
-      return res.status(404).json({ message: "Admin not found" });
-    }
-
-    res.json({ message: `Admin ${status.toLowerCase()}` });
-  });
+  );
 };
 
 
+/* =====================================================
+   CURRENT USER
+===================================================== */
 exports.me = (req, res) => {
   const adminId = req.user.id;
 
@@ -163,11 +160,15 @@ exports.me = (req, res) => {
   });
 };
 
+
+/* =====================================================
+   DASHBOARD STATS
+===================================================== */
 exports.dashboardStats = async (req, res) => {
-   try {
-    const admins = await query("SELECT COUNT(*) as total FROM admin_users");
-    const roles = await query("SELECT COUNT(*) as total FROM rbac_roles");
-    const permissions = await query("SELECT COUNT(*) as total FROM rbac_permissions");
+  try {
+    const admins = await query("SELECT COUNT(*) total FROM admin_users");
+    const roles = await query("SELECT COUNT(*) total FROM rbac_roles");
+    const permissions = await query("SELECT COUNT(*) total FROM rbac_permissions");
 
     res.json({
       admins: admins[0].total,
@@ -175,38 +176,38 @@ exports.dashboardStats = async (req, res) => {
       permissions: permissions[0].total,
       pendingCenters: 0
     });
+
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Dashboard stats failed" });
   }
 };
 
+
+/* =====================================================
+   SOFT DELETE (SUSPEND)
+===================================================== */
 exports.deleteAdmin = (req, res) => {
   const adminIdToDelete = req.params.id;
   const currentAdminId = req.user.id;
 
   if (adminIdToDelete == currentAdminId) {
     return res.status(400).json({
-      message: "You cannot delete yourself"
+      message: "You cannot suspend yourself"
     });
   }
 
-  const sql = `
-    UPDATE admin_users
-    SET status = 'SUSPENDED'
-    WHERE id = ?
-  `;
+  db.query(
+    "UPDATE admin_users SET status='SUSPENDED' WHERE id=?",
+    [adminIdToDelete],
+    (err, result) => {
+      if (err) return res.status(500).json({ message: "DB error" });
 
-  db.query(sql, [adminIdToDelete], (err, result) => {
-    if (err) {
-      console.error(err);
-      return res.status(500).json({ message: "DB error" });
+      if (!result.affectedRows) {
+        return res.status(404).json({ message: "Admin not found" });
+      }
+
+      res.json({ message: "Admin suspended" });
     }
-
-    if (!result.affectedRows) {
-      return res.status(404).json({ message: "Admin not found" });
-    }
-
-    res.json({ message: "Admin suspended successfully" });
-  });
+  );
 };

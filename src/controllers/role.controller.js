@@ -140,9 +140,9 @@ exports.updateRolePermissions = (req, res) => {
 };
 
 
-exports.guardSuperAdmin = (req, res, next) => {
-  if (req.role?.name === "SUPER_ADMIN") {
-    return res.status(403).json({ message: "SUPER_ADMIN cannot be modified" });
-  }
-  next();
-};
+//exports.guardSuperAdmin = (req, res, next) => {
+//  if (req.role?.name === "SUPER_ADMIN") {
+//    return res.status(403).json({ message: "SUPER_ADMIN cannot be modified" });
+//  }
+//  next();
+//};
