@@ -1,11 +1,11 @@
-const express = require("express");
-const router = express.Router();
+const router = require("express").Router();
+const controller = require("../controllers/center.controller");
 
 const auth = require("../middleware/auth.middleware");
 const permit = require("../middleware/permission.middleware");
-const controller = require("../controllers/center.controller");
 
+router.post("/", auth, permit("CENTER_VERIFY"), controller.createCenter);
 
-router.post("/verify", auth, permit("CENTER_VERIFY"), controller.verifyCenter);
+router.get( "/pending", auth, permit("CENTER_VERIFY"), controller.listPendingCenters);
 
 module.exports = router;
